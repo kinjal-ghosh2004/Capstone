@@ -1,26 +1,30 @@
-# Phase 2: Data Cleaning & Preprocessing
+# Phase 2: Data Cleaning, Preprocessing, Splits & Tokenization
 
 ## Overview
-Phase 2 focused on creating a resilient and robust data preprocessing pipeline. Given the nature of code-mixed languages and hate-speech/sentiment data, standard text-cleaning approaches (which often strip special characters) are insufficient and risk destroying valuable context. 
+Phase 2 establishes a leak-free, code-mixed-preserving preprocessing pipeline, deterministic 3-way stratified splits (`train` / `val` / `test`), and dynamic-padding tokenization for `IndicBERTv2`.
 
 ## Tasks Completed
-1. **Preprocessing Pipeline (`src/data/preprocessing.py`)**
-   - Implemented `normalize_text` to lowercase text and standardize spacing.
-   - Crucially **preserved code-mixed artifacts**: emojis, hashtags, mentions, slang, informal spellings, and repeated characters, all of which are essential signals for our downstream tasks.
-   - Designed `preprocess_dataframe` to seamlessly handle missing values, drop duplicate entries, and filter empty strings.
+1. **Preprocessing (`src/data/preprocessing.py`)**
+   - `normalize_text()` lowercases text, strips HTML tags, collapses excessive 3+ repeated characters to 2 (`(.)\1{2,} -> \1\1`), and normalizes whitespace while retaining emojis, hashtags, mentions, slang, and punctuation.
+   - Fixed deduplication order in `preprocess_dataframe()`: normalization runs **before** duplicate removal, and duplicate texts with conflicting labels are removed cleanly.
+   - Added `detect_script_profile()` covering Latin, Devanagari/Indic blocks (`\u0900-\u0DFF`), Perso-Arabic/Urdu (`\u0600-\u06FF`), and Meitei (`\uABC0-\uABFF`).
 
-2. **Dataset Loaders (`src/data/loaders.py`)**
-   - Built custom loading functions for each dataset structure:
-     - `load_indic_sentiment()`: Processes JSONL files.
-     - `load_thar()`: Processes CSV files with targeted hate speech mapping.
-     - `load_dravidian()` / `load_all_dravidian()`: Processes TSV/CSV formats combining train/dev/test splits for Kannada, Malayalam, and Tamil.
-   - Intertwined the data loaders with `label_mapping.py` to automatically yield the harmonized integer classes (e.g., `0`, `1`, `2`).
-   - The loaders return HuggingFace `Dataset` objects ready for the tokenization process.
+2. **Metadata-Preserving Loaders (`src/data/loaders.py`)**
+   - Fixed trailing-tab parsing in `load_dravidian()` (`rstrip("\r\n\t")`), recovering all Malayalam (`14,723` train / `1,836` dev) and Tamil (`33,685` train / `4,216` dev) rows while logging `not-<lang>` exclusions.
+   - Added `load_olid()` and `load_gluecos_sentiment()` (gracefully optional if processed tweets are absent).
+   - Preserved `['text', 'label', 'original_label', 'dataset', 'language', 'split']` across all loaders.
 
-3. **Integration Testing**
-   - Created `src/test_loaders.py` to validate the extraction.
-   - Successfully loaded the THAR dataset (11,549 samples), combined Dravidian subsets, and sample IndicSentiment files, confirming the stability of the unified output formats.
+3. **Leak-Free 3-Way Stratified Splits (`src/data/splits.py`)**
+   - Built deterministic `train` / `val` / `test` JSONL splits under `Datasets/processed/` with **verified zero normalized-text overlap** across splits:
+     - `thar`: 9,236 train / 1,155 val / 1,155 test
+     - `dravidian`: 43,259 train / 5,406 val / 5,643 test (official `dev` held out as locked test)
+     - `hate_combined` (THAR + Dravidian): 52,493 train / 6,561 val / 6,798 test
+     - `olid`: 11,860 train / 1,318 val / 841 test (official `testset-levela` held out as locked test)
+     - `indicsentiment`: 10,481 train / 2,246 val / 2,247 test (stratified by language + label across all 13 languages)
 
-## Conclusion
-The data is now clean, consistent, normalized, and encapsulated within HuggingFace `Dataset` wrappers while retaining the raw contextual power of code-mixing.
+4. **Tokenization & Dynamic Padding (`src/data/tokenize_utils.py`)**
+   - Defaulted `DEFAULT_BASE_MODEL` to `Datasets/Pretraining` (`ai4bharat/IndicBERTv2-MLM-only`) and used the fast tokenizer (`PreTrainedTokenizerFast`).
+   - Enabled true dynamic padding (`padding=False` during `dataset.map`) paired with `DataCollatorWithPadding`, while retaining static-padding option for standalone DataLoader unit checks (`src/test_tokenizer.py`).
 
+## Verification
+- Passed `src/test_loaders.py` and `src/test_tokenizer.py`.

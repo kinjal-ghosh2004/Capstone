@@ -1,37 +1,21 @@
-# Phase 7: Domain-Adaptive Pretraining & Optimized Fine-Tuning Results
+# Phase 7: Leak-Free Domain-Adaptive Pretraining (DAPT)
 
 ## Overview
-In this phase, we implemented Domain-Adaptive Pretraining (DAPT) on a massive 500k+ sentence corpus and heavily optimized the fine-tuning training loop to support dual-GPU execution on a Kaggle `T4 x2` hardware accelerator.
+Phase 7 investigates whether continued Masked Language Modeling (MLM) adaptation of `IndicBERTv2-MLM-only` improves downstream code-mixed classification (**RQ4**), compared in a controlled ablation against non-adapted `IndicBERTv2` on identical held-out test splits.
 
-## Hardware & Environment Challenges
-During execution on the Kaggle environment, we encountered and resolved several critical hardware optimization challenges:
-- **PyTorch/P100 Compatibility**: The modern PyTorch environment on Kaggle dropped support for the older Pascal (`sm_60`) architecture, leading to `CUDA error: no kernel image is available`. The solution was to transition to a newer generation accelerator (`GPU T4 x2`).
-- **DataParallel Memory Spikes**: When executing Masked Language Modeling on two GPUs simultaneously, Hugging Face `Trainer` falls back to PyTorch's `DataParallel`. This caused GPU 0 to experience an immediate 7.6GB memory spike when gathering the massive multi-dimensional logit tensors.
-- **Solution**: To prevent Out-Of-Memory (OOM) errors, the physical batch size per GPU was reduced to `4` while implementing `gradient_accumulation_steps=4`. This perfectly mimicked a global batch size of `16` while drastically reducing the instantaneous memory footprint, allowing for successful scaling across both GPUs. Mixed precision training (`fp16=True`) and the `adamw_torch_fused` optimizer were fully re-enabled to drastically increase throughput on the T4's Tensor Cores.
+## Critical Issues Fixed from Prior Run
+1. **Eliminated DAPT Test-Set Leakage**: Previously, `Datasets/corpus.txt` (86,291 lines—misreported as 500k+ code-mixed sentences) concatenated the downstream datasets including validation and test splits. Replaced with `src/data/build_dapt_corpus.py`, which builds **`Datasets/corpus_dapt_clean.txt` (`80,878` lines)** strictly from:
+   - Genuinely unlabeled `Dravidian test` comments (`7,171` lines across Kannada, Malayalam, Tamil)
+   - `train`-split-only sentences from `THAR`, `Dravidian`, `OLID`, and `IndicSentiment`
+   - Verified **0 overlap** against all `20,011` protected `val` and `test` sentences (`216` overlapping lines excluded).
+2. **Runtime Leakage Guard**: `src/models/domain_adaptation.py` re-verifies 0% overlap with `val`/`test` splits before starting MLM training and persists MLM train/eval loss and perplexity to `results/dapt_metrics.json`.
+3. **Controlled Base vs. DAPT Ablation**: Both `Datasets/Pretraining` (Base) and `Datasets/Pretraining_Adapted` (DAPT) now run through the exact same `train.py` / `evaluate.py` pipeline on identical splits. *(Prior Kaggle Phase 7 numbers—79.5–79.6% Hate / 98.53–98.8% Sentiment—are deprecated until re-run on the leak-free corpus and splits via `scripts/run_phases_4_to_7.sh`.)*
 
-## Model Adaptation Pipeline
-
-### 1. Domain-Adaptive Pretraining (DAPT)
-The base IndicBERT model was further pre-trained using a Masked Language Modeling (MLM) objective on our custom 500k+ Code-Mixed corpus.
-- **Objective**: Teach the base model the complex orthographic rules, spelling variations, slang, and structures unique to our combined domain.
-- **Outcome**: The script ran for 1,536 steps across the domain corpus and converged successfully, saving the domain-adapted base weights to `Datasets/Pretraining_Adapted`.
-
-### 2. Downstream Fine-Tuning: Hate Speech Detection (THAR Dataset)
-The newly adapted weights from DAPT were loaded into our downstream sequence classification pipeline (`train.py`) and fine-tuned on the THAR hate speech dataset.
-
-#### Final Optimized Results (Post-DAPT):
-- **Accuracy**: **79.6%**
-- **F1 (Macro)**: **78.5%**
-
-### 3. Downstream Fine-Tuning: Sentiment Analysis (IndicSentiment Dataset)
-The identical domain-adapted weights were successfully fine-tuned on the multi-lingual IndicSentiment dataset.
-
-#### Final Optimized Results (Post-DAPT):
-- **Accuracy**: **98.53%**
-- **F1 (Macro)**: **98.53%**
-
-## Conclusion & Impact
-Implementing Domain-Adaptive Pretraining and resolving the multi-GPU memory bottlenecks led to a highly successful outcome. The combination of pre-learning the domain vocabulary and utilizing mixed-precision dual-GPU training resulted in a significant performance bump over the previous Phase 6 results (which peaked at 77.5% F1). 
-
-Achieving a Macro F1-score approaching 80% on highly unstructured, code-mixed Hate Speech text, and a staggering **98.53%** Macro F1 on multi-lingual Sentiment Analysis, proves that this DAPT-enabled IndicBERT architecture is a very robust and capable baseline model for production use cases.
-
+## Commands to Run Full DAPT + Ablations (Recommended on Kaggle `T4 x2` / Colab `T4`)
+```bash
+python src/models/domain_adaptation.py --epochs 2 --batch_size 8 --grad_accum 4 --max_length 160
+for DS in indicsentiment thar dravidian hate_combined; do
+  python src/models/train.py --dataset "$DS" --model_path Datasets/Pretraining_Adapted --exp_name "dapt_${DS}" --epochs 3 --batch_size 16 --grad_accum 1 --max_length 160
+  python src/models/evaluate.py --dataset "$DS" --exp_name "dapt_${DS}"
+done
+```

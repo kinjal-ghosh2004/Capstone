@@ -1,36 +1,23 @@
-# Phase 5: Transfer Learning (Fine-Tuning)
+# Phase 5: IndicBERTv2 Hate / Offensive Language Model
 
 ## Overview
-Phase 5 implements the fine-tuning loops to adapt our pre-trained `IndicBERT` model to the downstream tasks (Hate Speech and Sentiment Analysis). Using the HuggingFace `Trainer` API, we can efficiently perform gradient updates, evaluate over validation sets, and persist the best performing model.
+Phase 5 fine-tunes the base **`ai4bharat/IndicBERTv2-MLM-only`** model individually and jointly across the Hate/Offensive datasets (`H1`–`H4`) using leak-free stratified splits.
 
-## Tasks Completed
-1. **Training Script (`src/models/train.py`)**
-   - Configured an end-to-end training script that accepts CLI arguments for hyperparameters (`--task`, `--epochs`, `--batch_size`, `--lr`).
-   - Integrated dynamic data splitting using `datasets.train_test_split`.
-   - Setup `DataCollatorWithPadding` to dynamically pad batches during training, heavily optimizing memory footprint compared to static padding.
+## Corrections Applied
+1. **Individual vs. Combined Experiment Separation**: Added `--dataset` (`dravidian`, `olid`, `thar`, `hate_combined`) and `--exp_name` flags to `src/models/train.py` and `src/models/evaluate.py` so `H1`, `H2/OLID`, `H3`, and `H4` save isolated checkpoints under `results/models/<exp_name>/best_model` and JSON logs under `results/experiments/`.
+2. **Fixed Dravidian Ingestion & Labeling**: Recovered all Kannada, Malayalam, and Tamil rows (`43,259` train / `5,406` val / `5,643` test) after fixing trailing-tab parsing and excluding `not-<language>` rows.
+3. **Per-Language & Weighted-F1 Evaluation**: `src/models/evaluate.py` logs Accuracy, Macro Precision/Recall/F1, **Weighted-F1**, per-language breakdowns (`kn`, `ml`, `ta`), and dynamically plots model comparisons from `results/experiments/*.json` (removing earlier hardcoded Phase 6 arrays).
 
-2. **Trainer Initialization**
-   - Mapped the loss and metric computations (Accuracy, Macro F1).
-   - Set up `TrainingArguments` to log metrics periodically, evaluate at the end of each epoch, and automatically save the model performing the highest Macro F1 score on the validation split.
+## Dataset Coverage (`H1`–`H4`)
+- **H1 (`dravidian`)**: Kannada, Malayalam, and Tamil code-mixed offensive language (`43,259` train / `5,406` val / `5,643` test).
+- **H2 (`Hinglish` / `OLID`)**: `Hinglish-Offensive-Text-Classification` contains only `Hinglish_Profanity_List.csv` locally (tweets require author consent); `OLID` (`11,860` train / `1,318` val / `841` test) is wired as an English offensive transfer benchmark.
+- **H3 (`thar`)**: Hindi-English religious hate speech (`9,236` train / `1,155` val / `1,155` test).
+- **H4 (`hate_combined`)**: Combined `THAR + Dravidian` (`52,493` train / `6,561` val / `6,798` test).
 
-3. **Validation & Verification**
-   - Ran a dry-run iteration on the CPU to verify loss propagation, tensor formatting, and the absence of out-of-memory or type mismatch errors.
-
-## Next Steps
-The codebase is now fully equipped to produce production-grade models! Since deep learning fine-tuning on large datasets (like the 11k+ THAR dataset) requires significant computational resources, the scripts can be executed whenever you have access to a CUDA-enabled GPU (e.g., local NVIDIA card, Google Colab, or Kaggle).
-
-### How to train:
-To train the hate speech model:
+## Commands to Run Full Training
 ```bash
-python src/models/train.py --task hate --epochs 3 --batch_size 16 --lr 2e-5
+for DS in dravidian olid thar hate_combined; do
+  python src/models/train.py --dataset "$DS" --epochs 3 --batch_size 16 --grad_accum 1 --max_length 160
+  python src/models/evaluate.py --dataset "$DS" --exp_name "indicbertv2_${DS}"
+done
 ```
-
-To train the sentiment model:
-```bash
-python src/models/train.py --task sentiment --epochs 3 --batch_size 16 --lr 2e-5
-```
-
-The fine-tuned weights will be exported to `results/models/hate/best_model` and `results/models/sentiment/best_model` respectively.
-
-This officially completes the fine-tuning architectural phase of the Capstone project!
-

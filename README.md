@@ -1,69 +1,64 @@
 # Sentiment Analysis and Hate Speech Detection in Code-Mixed Indian Languages
 
-This repository contains an advanced pipeline for Sentiment Analysis and Hate Speech Detection in Code-Mixed Indian Languages. The mentioned pipeline is built for training **IndicBERT** on highly unstructured, code-mixed social media text. It features a robust two-stage training process designed to adapt the model to domain-specific slang, emojis, and spelling variations, leading to state-of-the-art results on downstream tasks like **Hate Speech Detection** and **Sentiment Analysis**.
+An NLP research and engineering pipeline built around **`ai4bharat/IndicBERTv2-MLM-only`** (278M parameters, 250k vocabulary) for **Sentiment Analysis** and **Hate/Offensive Language Detection** on code-mixed and multilingual Indian-language text.
 
-## 🚀 Key Results (Optimized Pipeline)
-After applying Domain-Adaptive Pretraining (DAPT) and scaling across dual T4 GPUs, the model achieved the following metrics on the test splits:
+## 📊 Current Project Status (Post Phases 0–7 Remediation)
 
-- **Hate Speech Detection (THAR Dataset)**
-  - Accuracy: **79.5%** (Test Split)
-  - F1 (Macro): **78.3%**
-  
-  <p align="center">
-    <img src="results/plots/comparison_hate.png" height="350" alt="Hate Speech F1 Comparison"/>
-    <img src="results/plots/cm_hate.png" height="350" alt="Hate Speech Confusion Matrix"/>
-  </p>
+- **Phases 0–3 (Completed & Verified Locally)**:
+  - Audited 45 dataset files (`results/dataset_audit.csv`), fixed UTF-8/trailing-tab parsing, and corrected Dravidian `not-<lang>` and 2-class `IndicSentiment` label mappings.
+  - Built deterministic, leak-free 3-way stratified splits (`train` / `val` / `held-out test`) under `Datasets/processed/` and a leak-free DAPT corpus (`Datasets/corpus_dapt_clean.txt`, 80,878 lines, 0 overlap with `20,011` val/test texts).
+  - Evaluated **Zero-Shot IndicBERTv2**, **TF-IDF + Logistic Regression**, **TF-IDF + LinearSVC**, and **BiLSTM** on identical held-out test splits:
 
-- **Sentiment Analysis (IndicSentiment)**
-  - Accuracy: **98.8%** (Test Split)
-  - F1 (Binary Macro): **98.8%**
+| Dataset | Test Split `n` | Zero-Shot Macro-F1 | BiLSTM Macro-F1 | TF-IDF + LR Macro-F1 | TF-IDF + SVM Macro-F1 |
+|---|---:|---:|---:|---:|---:|
+| **THAR (Hate)** | 1,155 | 0.3324 | 0.7121 | **0.7362** | 0.7102 |
+| **Dravidian (Offensive)** | 5,643 | 0.2375 | 0.7486 | 0.7634 | **0.7734** |
+| **Hate Combined** | 6,798 | 0.2618 | 0.7482 | 0.7708 | **0.7768** |
+| **OLID (English)** | 841 | 0.2232 | 0.6518 | **0.7232** | 0.7050 |
+| **IndicSentiment (13 langs)** | 2,247 | 0.3634 | 0.7871 | 0.8442 | **0.8527** |
 
-  <p align="center">
-    <img src="results/plots/comparison_sentiment.png" height="350" alt="Sentiment Analysis F1 Comparison"/>
-    <img src="results/plots/cm_sentiment.png" height="350" alt="Sentiment Analysis Confusion Matrix"/>
-  </p>
+- **Phases 4–7 (Pipelines Fixed & Verified; Ready for Full GPU Run)**:
+  - Leak-free fine-tuning (`src/models/train.py`), evaluation (`src/models/evaluate.py`), cross-dataset evaluation (`src/evaluation/cross_dataset.py`), and DAPT (`src/models/domain_adaptation.py`) are ready to execute end-to-end on Kaggle `T4 x2` / Colab `T4` via `scripts/run_phases_4_to_7.sh`. *(Earlier Phase 6/7 numbers were deprecated after identifying DAPT and validation/test leakage.)*
+- **Phases 8–16 (Planned)**:
+  - Detailed implementation blueprint available in [Documentation/Plan_Implementation_Phases_8_to_16.md](Documentation/Plan_Implementation_Phases_8_to_16.md).
 
-## 🏗️ Architecture & Pipeline
-1. **Domain-Adaptive Pretraining (DAPT)**: The base IndicBERT model is pre-trained using Masked Language Modeling (MLM) on a massive 500k+ sentence corpus of pure code-mixed text to learn the target domain.
-2. **Downstream Fine-Tuning**: The adapted weights are loaded and fine-tuned on task-specific sequence classification datasets.
-3. **Hardware Optimizations**: The scripts are strictly optimized for dual-GPU execution (e.g., Kaggle `T4 x2`), utilizing Mixed Precision (`fp16`), Fused Adam, and precise Gradient Accumulation to prevent `DataParallel` OOM errors.
-
-## 💻 Running on Kaggle / Google Colab
-
-This pipeline is recommended to be run on **Kaggle** (using `GPU T4 x2`) or Google Colab (using `T4`).
+## 🚀 Reproducing the Pipeline
 
 ### 1. Setup Environment
-Clone the repository and install the dependencies:
 ```bash
-!git clone <YOUR-GITHUB-REPO-URL>
-%cd <YOUR-REPO-NAME>
-!pip install -q transformers datasets accelerate scikit-learn
+pip install -r requirements.txt
 ```
 
-### 2. Stage 1: Domain-Adaptive Pretraining (DAPT)
-Run the pretraining script first to adapt the base IndicBERT model to the custom code-mixed corpus. 
-*Note: Make sure your `Datasets/corpus.txt` is populated before running.*
+### 2. Phases 0–3 (Audit, EDA, Leak-Free Splits & Baselines)
 ```bash
-!python src/models/domain_adaptation.py
+python src/audit.py
+python src/eda.py
+python -m src.data.splits
+python -m src.data.build_dapt_corpus
+python src/models/classical_baselines.py
+python src/models/bilstm_baseline.py
+python src/models/baseline.py
 ```
-*(This will save the new adapted base model to `Datasets/Pretraining_Adapted`)*
 
-### 3. Stage 2: Fine-Tuning
-Once DAPT is complete, ensure `tokenize_utils.py` is pointed to the `Pretraining_Adapted` model, then execute the fine-tuning script on your desired task:
-
+### 3. Phases 4–7 (Fine-Tuning, Cross-Dataset Evaluation & DAPT)
+Run `bash scripts/run_phases_4_to_7.sh` on Kaggle (`GPU T4 x2`) or Colab (`T4`), or run individual stages:
 ```bash
-# Train the Hate Speech classifier
-!python src/models/train.py --task hate
+# Single-task fine-tuning (Base IndicBERTv2)
+python src/models/train.py --dataset thar --epochs 3 --batch_size 16 --grad_accum 1
+python src/models/evaluate.py --dataset thar --exp_name indicbertv2_thar
 
-# Train the Sentiment Analysis classifier
-!python src/models/train.py --task sentiment
+# Cross-dataset evaluation (Phase 6)
+python src/evaluation/cross_dataset.py --prefix indicbertv2
+
+# Leak-free Domain-Adaptive Pretraining (Phase 7)
+python src/models/domain_adaptation.py --epochs 2 --batch_size 8 --grad_accum 4
+python src/models/train.py --dataset thar --model_path Datasets/Pretraining_Adapted --exp_name dapt_thar
 ```
 
 ## 📂 Repository Structure
-
-- `src/models/domain_adaptation.py`: Pipeline for Masked Language Modeling (DAPT).
-- `src/models/train.py`: Pipeline for fine-tuning Sequence Classification tasks.
-- `src/data/tokenize_utils.py`: Centralized tokenization & dynamic truncation logic.
-- `Datasets/`: Directory housing the THAR, IndicSentiment, and raw corpora datasets.
-- `Documentation/`: Detailed phase-by-phase markdown records of the model's evolution, benchmarks, and architecture decisions.
-- `results/`: Ignored directory where final `.bin` checkpoints and best models are saved to prevent repository bloat.
+- `src/audit.py`, `src/eda.py`: Dataset audit and code-mixed EDA.
+- `src/data/`: Label harmonization (`label_mapping.py`), normalization (`preprocessing.py`), dataset loaders (`loaders.py`), deterministic 3-way splits (`splits.py`), leak-free DAPT corpus builder (`build_dapt_corpus.py`), and tokenization (`tokenize_utils.py`).
+- `src/models/`: Zero-shot (`baseline.py`), classical (`classical_baselines.py`), BiLSTM (`bilstm_baseline.py`), IndicBERTv2 trainer (`train.py`), evaluator (`evaluate.py`), and DAPT (`domain_adaptation.py`).
+- `src/evaluation/`: Shared metrics (`metrics.py`) and cross-dataset evaluation (`cross_dataset.py`).
+- `scripts/run_phases_4_to_7.sh`: End-to-end Phases 4–7 GPU runner.
+- `Documentation/`: Master plan, correction/implementation plans, and updated phase logs.

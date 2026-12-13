@@ -1,129 +1,172 @@
-import os
-import pandas as pd
 import json
+import os
 import re
+import sys
+from collections import Counter
+
 import matplotlib.pyplot as plt
+import pandas as pd
 import seaborn as sns
 
-# Add data folder to path for import
-import sys
-sys.path.append(os.path.join(os.path.dirname(__file__), 'data'))
-from label_mapping import map_sentiment, map_hate
+sys.path.insert(0, os.path.dirname(__file__))
+from data.loaders import (
+    load_all_dravidian,
+    load_all_indic_sentiment,
+    load_olid,
+    load_thar,
+)
+from data.preprocessing import EMOJI_PATTERN, detect_script_profile
 
-def extract_features(text):
+
+def load_profanity_lexicon(base_dir):
+    fp = os.path.join(
+        base_dir,
+        "Datasets",
+        "Hate Speech Training",
+        "Hinglish-Offensive-Text-Classification",
+        "Hinglish_Profanity_List.csv",
+    )
+    if not os.path.exists(fp):
+        return set()
+    df = pd.read_csv(fp, encoding="latin-1", header=None)
+    return set(df[0].dropna().astype(str).str.strip().str.lower().tolist())
+
+
+def extract_features(text, profanity_words):
     text = str(text)
     words = text.split()
-    length = len(words)
-    chars = len(text)
-    
-    urls = len(re.findall(r'http[s]?://(?:[a-zA-Z]|[0-9]|[$-_@.&+]|[!*\\(\\),]|(?:%[0-9a-fA-F][0-9a-fA-F]))+', text))
-    hashtags = len(re.findall(r'#\w+', text))
-    mentions = len(re.findall(r'@\w+', text))
-    
-    # naive emoji detection
-    emojis = len(re.findall(r'[^\w\s,\.\?!;:\'"\-\(\)\[\]\{\}\*&^%$#@`~<>\+/=\\|]', text))
-    
+    lower_words = [w.lower().strip(".,!?\"'()[]{}:;") for w in words]
+
+    urls = len(re.findall(r"https?://\S+", text))
+    hashtags = len(re.findall(r"#\w+", text))
+    mentions = len(re.findall(r"@\w+", text))
+    emojis = len(EMOJI_PATTERN.findall(text))
+    elongations = len(re.findall(r"(.)\1{2,}", text))
+    exclamations = text.count("!")
+    questions = text.count("?")
+    profanity_hits = sum(1 for w in lower_words if w in profanity_words)
+    script_profile = detect_script_profile(text)
+
     return {
-        'length': length,
-        'chars': chars,
-        'urls': urls,
-        'hashtags': hashtags,
-        'mentions': mentions,
-        'emojis': emojis,
-        'words': words
+        "word_count": len(words),
+        "char_count": len(text),
+        "urls": urls,
+        "hashtags": hashtags,
+        "mentions": mentions,
+        "emojis": emojis,
+        "elongations": elongations,
+        "exclamations": exclamations,
+        "questions": questions,
+        "profanity_hits": profanity_hits,
+        "script_profile": script_profile,
+        "words": [w for w in lower_words if w],
     }
 
-def analyze_dataset(df, text_col, label_col, task_type, name):
-    if len(df) == 0:
-        return
-    
+
+def analyze_dataset(df, task_type, name, profanity_words, base_dir):
+    if df is None or df.empty:
+        return None
+
     stats = []
-    vocab = set()
-    mapped_labels = []
-    
-    for _, row in df.iterrows():
-        text = row.get(text_col, '')
-        label = row.get(label_col, None)
-        
-        feat = extract_features(text)
-        feat['label'] = label
-        
-        if task_type == 'sentiment':
-            mapped = map_sentiment(label)
-        else:
-            mapped = map_hate(label)
-            
-        mapped_labels.append(mapped)
-        for w in feat['words']:
-            vocab.add(w.lower())
+    vocab = Counter()
+    for text in df["text"].tolist():
+        feat = extract_features(text, profanity_words)
+        vocab.update(feat["words"])
         stats.append(feat)
-        
+
     df_stats = pd.DataFrame(stats)
-    df['Mapped_Label'] = mapped_labels
-    
-    # Save label distribution plot
-    plt.figure(figsize=(8, 6))
-    sns.countplot(y='Mapped_Label', data=df)
-    plt.title(f'Label Distribution for {name}')
-    
-    base_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
-    out_dir = os.path.join(base_dir, 'results', 'sentiment_eda') if task_type == 'sentiment' else os.path.join(base_dir, 'results', 'hate_eda')
+    out_dir = os.path.join(
+        base_dir, "results", "sentiment_eda" if task_type == "sentiment" else "hate_eda"
+    )
     os.makedirs(out_dir, exist_ok=True)
-    plt.savefig(os.path.join(out_dir, f'{name}_label_dist.png'))
+
+    # Label distribution plot using readable original/mapped labels
+    plt.figure(figsize=(8, 5))
+    order = df["label"].value_counts().index.tolist()
+    sns.countplot(y="label", data=df, order=order)
+    plt.title(f"Harmonized Label Distribution: {name} (n={len(df)})")
+    plt.xlabel("Count")
+    plt.ylabel("Mapped Label")
+    plt.tight_layout()
+    plt.savefig(os.path.join(out_dir, f"{name}_label_dist.png"))
     plt.close()
-    
+
     summary = {
-        'Dataset': name,
-        'Sample_Count': len(df_stats),
-        'Avg_Length': float(df_stats['length'].mean()),
-        'Min_Length': int(df_stats['length'].min()),
-        'Max_Length': int(df_stats['length'].max()),
-        'Vocabulary_Size': len(vocab),
-        'Total_URLs': int(df_stats['urls'].sum()),
-        'Total_Hashtags': int(df_stats['hashtags'].sum()),
-        'Total_Mentions': int(df_stats['mentions'].sum()),
-        'Total_Emojis_Approx': int(df_stats['emojis'].sum())
+        "Dataset": name,
+        "Sample_Count": int(len(df)),
+        "Avg_Word_Length": round(float(df_stats["word_count"].mean()), 2),
+        "Min_Word_Length": int(df_stats["word_count"].min()),
+        "Max_Word_Length": int(df_stats["word_count"].max()),
+        "Avg_Char_Length": round(float(df_stats["char_count"].mean()), 2),
+        "Vocabulary_Size": int(len(vocab)),
+        "Top_20_Tokens": vocab.most_common(20),
+        "Label_Distribution": df["label"].value_counts().to_dict(),
+        "Original_Label_Distribution": df["original_label"].value_counts().head(15).to_dict()
+        if "original_label" in df.columns
+        else {},
+        "Language_Distribution": df["language"].value_counts().to_dict()
+        if "language" in df.columns
+        else {},
+        "Script_Distribution": df_stats["script_profile"].value_counts().to_dict(),
+        "Total_URLs": int(df_stats["urls"].sum()),
+        "Total_Hashtags": int(df_stats["hashtags"].sum()),
+        "Total_Mentions": int(df_stats["mentions"].sum()),
+        "Total_Emojis": int(df_stats["emojis"].sum()),
+        "Total_Elongated_Tokens": int(df_stats["elongations"].sum()),
+        "Total_Exclamations": int(df_stats["exclamations"].sum()),
+        "Total_Questions": int(df_stats["questions"].sum()),
+        "Samples_With_Hinglish_Profanity": int((df_stats["profanity_hits"] > 0).sum()),
     }
-    
-    with open(os.path.join(out_dir, f'{name}_stats.json'), 'w') as f:
-        json.dump(summary, f, indent=4)
-        
+
+    with open(os.path.join(out_dir, f"{name}_stats.json"), "w", encoding="utf-8") as f:
+        json.dump(summary, f, indent=4, ensure_ascii=False)
+
+    print(
+        f"[EDA {name}] n={summary['Sample_Count']}, vocab={summary['Vocabulary_Size']}, "
+        f"emojis={summary['Total_Emojis']}, scripts={summary['Script_Distribution']}"
+    )
     return summary
 
+
 def main():
-    base_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
-    
-    # 1. THAR (Hate)
-    df_thar = pd.read_csv(os.path.join(base_dir, 'Datasets', 'Hate Speech Training', 'THAR', 'THAR-Dataset.csv'))
-    analyze_dataset(df_thar, 'Comment', 'SubTask1', 'hate', 'THAR')
-    
-    # 2. Dravidian (Hate) - Kannada
-    df_kan = pd.read_csv(os.path.join(base_dir, 'Datasets', 'Hate Speech Training', 'Dravidian-Offensive-Language-Identification', 'Datasets', 'Kannada', 'kannada_offensive_train.csv'), sep='\t', header=None, names=['Text', 'Label'])
-    analyze_dataset(df_kan, 'Text', 'Label', 'hate', 'Dravidian_Kannada')
-    
-    # 3. Dravidian (Hate) - Malayalam
-    df_mal = pd.read_csv(os.path.join(base_dir, 'Datasets', 'Hate Speech Training', 'Dravidian-Offensive-Language-Identification', 'Datasets', 'Malayalam', 'mal_full_offensive_train.csv'), sep='\t', header=None, names=['Text', 'Label'])
-    analyze_dataset(df_mal, 'Text', 'Label', 'hate', 'Dravidian_Malayalam')
-    
-    # 4. Dravidian (Hate) - Tamil
-    df_tam = pd.read_csv(os.path.join(base_dir, 'Datasets', 'Hate Speech Training', 'Dravidian-Offensive-Language-Identification', 'Datasets', 'Tamil', 'tamil_offensive_full_train.csv'), sep='\t', header=None, names=['Text', 'Label'])
-    analyze_dataset(df_tam, 'Text', 'Label', 'hate', 'Dravidian_Tamil')
+    base_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+    profanity_words = load_profanity_lexicon(base_dir)
+    print(f"Loaded {len(profanity_words)} Hinglish profanity lexicon entries.")
 
-    # 5. IndicSentiment
-    sent_dir = os.path.join(base_dir, 'Datasets', 'Sentiment Training', 'IndicSentiment', 'data', 'validation')
-    sent_data = []
-    for f in os.listdir(sent_dir):
-        if f.endswith('.json'):
-            with open(os.path.join(sent_dir, f), 'r', encoding='utf-8') as fp:
-                for line in fp:
-                    try:
-                        obj = json.loads(line)
-                        sent_data.append({'Text': obj.get('INDIC REVIEW', ''), 'Label': obj.get('LABEL', '')})
-                    except:
-                        pass
-    df_sent = pd.DataFrame(sent_data)
-    analyze_dataset(df_sent, 'Text', 'Label', 'sentiment', 'IndicSentiment_Validation')
+    # 1. THAR
+    df_thar = pd.DataFrame(
+        load_thar(os.path.join(base_dir, "Datasets", "Hate Speech Training", "THAR", "THAR-Dataset.csv"))
+    )
+    analyze_dataset(df_thar, "hate", "THAR", profanity_words, base_dir)
 
-if __name__ == '__main__':
+    # 2. Dravidian (train + dev per language and combined)
+    drav_dir = os.path.join(
+        base_dir, "Datasets", "Hate Speech Training", "Dravidian-Offensive-Language-Identification", "Datasets"
+    )
+    drav_frames = []
+    for sp in ("train", "dev"):
+        ds_drav = load_all_dravidian(drav_dir, split=sp)
+        if ds_drav is not None:
+            drav_frames.append(pd.DataFrame(ds_drav))
+    if drav_frames:
+        df_drav = pd.concat(drav_frames, ignore_index=True)
+        for lang, sub in df_drav.groupby("language"):
+            analyze_dataset(sub.reset_index(drop=True), "hate", f"Dravidian_{lang}", profanity_words, base_dir)
+        analyze_dataset(df_drav, "hate", "Dravidian_Combined", profanity_words, base_dir)
+
+    # 3. OLID (train + test)
+    olid_dir = os.path.join(drav_dir, "OLID")
+    df_olid = pd.concat(
+        [pd.DataFrame(load_olid(olid_dir, "train")), pd.DataFrame(load_olid(olid_dir, "test"))],
+        ignore_index=True,
+    )
+    analyze_dataset(df_olid, "hate", "OLID", profanity_words, base_dir)
+
+    # 4. IndicSentiment (validation + test across all 13 languages)
+    indic_dir = os.path.join(base_dir, "Datasets", "Sentiment Training", "IndicSentiment", "data")
+    df_sent = pd.DataFrame(load_all_indic_sentiment(indic_dir, splits=("validation", "test")))
+    analyze_dataset(df_sent, "sentiment", "IndicSentiment_Full", profanity_words, base_dir)
+
+
+if __name__ == "__main__":
     main()
-

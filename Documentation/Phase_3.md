@@ -1,23 +1,30 @@
-# Phase 3: Tokenization & Dataloader Optimization
+# Phase 3: Classical, Neural & Zero-Shot Baselines
 
 ## Overview
-Phase 3 focuses on tokenizing the raw code-mixed text using the IndicBERT tokenizer (`ai4bharat/indic-bert`) and preparing PyTorch `DataLoader` objects for the upcoming modeling phases. Since code-mixed text can often have arbitrary lengths, we implemented dynamic padding and truncation.
+Phase 3 establishes fair, apples-to-apples non-transformer and zero-shot baselines across the **identical leak-free `train` / `val` / `held-out test` splits** defined in Phase 2, reporting Accuracy, Macro Precision, Macro Recall, Macro-F1, Weighted-F1, and Confusion Matrices.
 
 ## Tasks Completed
-1. **Tokenization Pipeline (`src/data/tokenize_utils.py`)**
-   - Configured `AutoTokenizer` to fetch and initialize the `ai4bharat/indic-bert` subword tokenizer.
-   - Built `tokenize_dataset()` which takes a HuggingFace `Dataset` and applies padding to `max_length` (e.g. 128) and truncates text that exceeds it.
-   - Converted the HuggingFace datasets into PyTorch tensor formats (`input_ids`, `attention_mask`, `token_type_ids`, `label`).
+1. **Centralized Evaluation (`src/evaluation/metrics.py`)**
+   - Unified metric calculation (`accuracy`, `macro_precision`, `macro_recall`, `macro_f1`, `weighted_f1`, `classification_report`) and JSON experiment logging under `results/experiments/`.
 
-2. **Dataloader Optimization**
-   - Created `create_dataloader()` to wrap the PyTorch-formatted datasets into `torch.utils.data.DataLoader` objects for efficient batching during the model training phase.
+2. **Classical Baselines (`src/models/classical_baselines.py`)**
+   - Evaluated `TF-IDF (char_wb 1–4 n-grams) + Logistic Regression` and `TF-IDF + LinearSVC` (`class_weight="balanced"`) on `thar`, `dravidian`, `hate_combined`, `olid`, and `indicsentiment`.
 
-3. **Dependency Updates**
-   - Discovered that the `ai4bharat/indic-bert` ALBERT model requires `sentencepiece` for the tokenization engine. Installed `sentencepiece` and appended it to `requirements.txt`.
+3. **Neural Baseline (`src/models/bilstm_baseline.py`)**
+   - Upgraded `BiLSTMClassifier` with dropout (`0.3`), class-weighted CrossEntropyLoss, and validation-split early stopping (`patience=3`) before evaluating on the held-out `test` split.
 
-## Important Note regarding Tokenizer
-The `ai4bharat/indic-bert` model is hosted as a gated repository on HuggingFace. We bypassed this by utilizing a local offline copy of the model pre-downloaded to `d:/Capstone/Datasets/Pretraining`. The tokenization pipeline is configured to securely load the tokenizer directly from this local repository.
+4. **Zero-Shot IndicBERTv2 Baseline (`src/models/baseline.py`)**
+   - Fixed `baseline.py` to load the raw base **`Datasets/Pretraining` (`IndicBERTv2-MLM-only`)** instead of adapted weights and evaluated on the full held-out test splits.
 
-## Conclusion
-The data pipeline is fully constructed. We can take raw code-mixed text from the `Datasets/` directory, map labels, preprocess, tokenize, and batch them into PyTorch tensors. We are now ready to begin **Phase 4: Model Baseline (Zero-shot)**.
+## Held-Out Test Results
 
+| Dataset | Test Samples | Zero-Shot Macro-F1 | BiLSTM Macro-F1 | TF-IDF + LR Macro-F1 | TF-IDF + SVM Macro-F1 |
+|---|---:|---:|---:|---:|---:|
+| **THAR (Hate)** | 1,155 | 0.3324 | 0.7121 | **0.7362** | 0.7102 |
+| **Dravidian (Offensive)** | 5,643 | 0.2375 | 0.7486 | 0.7634 | **0.7734** |
+| **Hate Combined** | 6,798 | 0.2618 | 0.7482 | 0.7708 | **0.7768** |
+| **OLID (English)** | 841 | 0.2232 | 0.6518 | **0.7232** | 0.7050 |
+| **IndicSentiment (13 langs)** | 2,247 | 0.3634 | 0.7871 | 0.8442 | **0.8527** |
+
+- Detailed logs saved to `results/baseline_metrics.txt` and `results/classical_baseline_metrics.txt`.
+- Confusion matrices saved in `results/plots/`.
