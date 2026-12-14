@@ -1,7 +1,9 @@
 import argparse
+import glob
 import json
 import math
 import os
+import shutil
 import sys
 import pandas as pd
 import torch
@@ -85,6 +87,7 @@ def main():
         logging_steps=100,
         load_best_model_at_end=True,
         save_total_limit=1,
+        save_only_model=True,
         fp16=use_cuda,
         warmup_steps=200,
         weight_decay=0.01,
@@ -109,6 +112,7 @@ def main():
     os.makedirs(DEFAULT_ADAPTED_MODEL, exist_ok=True)
     trainer.save_model(DEFAULT_ADAPTED_MODEL)
     tokenizer.save_pretrained(DEFAULT_ADAPTED_MODEL)
+    shutil.rmtree(output_dir, ignore_errors=True)
 
     metrics = {
         "corpus_path": corpus_path,

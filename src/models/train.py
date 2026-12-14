@@ -1,5 +1,7 @@
 import argparse
+import glob
 import os
+import shutil
 import sys
 import numpy as np
 import torch
@@ -132,6 +134,7 @@ def main():
         metric_for_best_model="f1_macro",
         greater_is_better=True,
         save_total_limit=1,
+        save_only_model=True,
         report_to="none",
         fp16=use_cuda,
         warmup_steps=100,
@@ -161,6 +164,9 @@ def main():
     os.makedirs(best_dir, exist_ok=True)
     trainer.save_model(best_dir)
     tokenizer.save_pretrained(best_dir)
+
+    for ckpt_dir in glob.glob(os.path.join(output_dir, "checkpoint-*")):
+        shutil.rmtree(ckpt_dir, ignore_errors=True)
 
     print("Evaluating best checkpoint on LOCKED held-out test split...")
     test_out = trainer.predict(test_tok)
