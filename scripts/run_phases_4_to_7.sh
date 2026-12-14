@@ -25,7 +25,7 @@ python src/models/evaluate.py --dataset hate_combined --exp_name indicbertv2_hat
 python src/evaluation/cross_dataset.py --prefix indicbertv2
 
 # Phase 7: Leak-Free Domain-Adaptive Pretraining (DAPT) & Controlled Ablations
-python src/models/domain_adaptation.py --epochs 2 --batch_size 8 --grad_accum 4 --max_length 160
+python src/models/domain_adaptation.py --epochs 2 --batch_size 4 --grad_accum 8 --max_length 160
 
 for DS in indicsentiment thar dravidian hate_combined; do
   python src/models/train.py --dataset "$DS" --model_path Datasets/Pretraining_Adapted --exp_name "dapt_${DS}" --epochs 3 --batch_size 16 --grad_accum 1 --max_length 160
